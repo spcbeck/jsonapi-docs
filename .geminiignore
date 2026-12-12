@@ -1,0 +1,28 @@
+# Package Managers & Lockfiles
+shard.lock
+/lib/
+
+# Build, Bundle & Framework Outputs
+dist/
+build/
+out/
+coverage/
+
+# Test Snapshots, Fixtures & Reports
+fixtures/**/*.json
+mocks/**/*.json
+
+# Generated Code, Maps & Minified Files
+*.min.js
+*.min.css
+*.map
+*.generated.*
+**/generated/**
+openapi.json
+schema.graphql
+
+# Logs, Caches & Local State
+*.log
+.cache/
+tmp/
+temp/

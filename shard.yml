@@ -1,0 +1,25 @@
+name: jsonapi_docs
+version: 0.1.0
+
+authors:
+  - Sean Beck <spbeck@gmail.com>
+
+description: |
+  OpenAPI 3.1 generator, self-contained HTML docs renderer, and HTTP::Handler for jsonapi-crystal.
+
+repository: https://github.com/spcbeck/jsonapi-docs
+documentation: https://spcbeck.github.io/jsonapi-docs/
+
+crystal: '>= 1.16.0, < 2.0.0'
+
+license: MIT
+
+dependencies:
+  jsonapi:
+    github: spcbeck/jsonapi-crystal
+    version: ~> 0.3.0
+
+development_dependencies:
+  ameba:
+    github: crystal-ameba/ameba
+    version: ~> 1.7.0
