@@ -10,7 +10,8 @@ module JSONAPI
       subtitle : String? = nil,
       active : Bool = false,
       category : String? = nil,
-      compliance : ComplianceLevel? = nil
+      compliance : ComplianceLevel? = nil,
+      subtitle_tooltip : String? = nil
 
     # Renders a self-contained, zero-CDN, zero-JavaScript HTML API reference
     # following Bauhaus structural principles and strict CSP compatibility.
@@ -185,6 +186,11 @@ module JSONAPI
           text-transform: uppercase;
           letter-spacing: 0.04em;
           opacity: 0.75;
+        }
+        .api-badge[title] {
+          text-decoration: underline dotted;
+          text-underline-offset: 2px;
+          cursor: help;
         }
         .api-title-wrap {
           display: inline-flex;
@@ -566,7 +572,11 @@ module JSONAPI
           end
           io << "<span>" << esc(entry.title) << "</span></span>"
           if sub = entry.subtitle
-            io << "<span class=\"api-badge\">" << esc(sub) << "</span>"
+            io << "<span class=\"api-badge\""
+            if tip = entry.subtitle_tooltip
+              io << " title=\"" << esc(tip) << "\""
+            end
+            io << ">" << esc(sub) << "</span>"
           end
           io << "</a>\n"
         end

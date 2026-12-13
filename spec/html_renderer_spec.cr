@@ -118,6 +118,7 @@ describe JSONAPI::Docs::HTMLRenderer do
         subtitle: "OpenAPI",
         category: "Transit & Developer Tools",
         compliance: JSONAPI::Docs::ComplianceLevel::Partial,
+        subtitle_tooltip: "Built from <live> responses",
       ),
     ]
     with_catalog = doc.to_html(catalog: catalog)
@@ -130,6 +131,8 @@ describe JSONAPI::Docs::HTMLRenderer do
     with_catalog.should contain("compliance-dot c-partial")
     with_catalog.should contain(%(class="api-link is-active" href="./"))
     with_catalog.should contain(%(class="api-link" href="mbta/"))
+    with_catalog.should contain(%(<span class="api-badge" title="Built from &lt;live&gt; responses">OpenAPI</span>))
+    with_catalog.should contain(%(<span class="api-badge">Crystal</span>))
     with_catalog.should contain("Transit API")
     with_catalog.should_not contain("<script")
   end
