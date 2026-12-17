@@ -27,7 +27,7 @@ Add `jsonapi_docs` alongside `jsonapi` in your `shard.yml`:
 dependencies:
   jsonapi:
     github: spcbeck/jsonapi-crystal
-    version: ~> 0.3.0
+    version: ~> 0.5.0
   jsonapi_docs:
     github: spcbeck/jsonapi-docs
     version: ~> 0.3.0
