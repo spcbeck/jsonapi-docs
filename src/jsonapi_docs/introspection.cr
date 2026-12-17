@@ -214,6 +214,30 @@ module JSONAPI
         {% end %}
       end
 
+      # Extracts all JSON:API field names (attributes and optionally relationships)
+      # declared on a `JSONAPI::Resource` class at compile time.
+      def self.extract_field_names(
+        klass : T.class,
+        include_relationships : Bool = true,
+      ) : Array(String) forall T
+        names = [] of String
+        {% begin %}
+          {% if T.has_constant?("JSONAPI_ATTRS") %}
+            {% for pair in T.constant("JSONAPI_ATTRS") %}
+              names << {{ pair[0] }}
+            {% end %}
+          {% end %}
+          if include_relationships
+            {% if T.has_constant?("JSONAPI_RELS") %}
+              {% for rel in T.constant("JSONAPI_RELS") %}
+                names << {{ rel[0] }}
+              {% end %}
+            {% end %}
+          end
+        {% end %}
+        names
+      end
+
       # Extracts a full `ResourceSpec` from a `JSONAPI::Resource` implementation.
       def self.extract_resource(
         klass : T.class,

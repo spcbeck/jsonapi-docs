@@ -121,15 +121,43 @@ module JSONAPI
       end
     end
 
+    # OpenAPI `Header` object (used on `ResponseSpec#headers`).
+    record HeaderSpec,
+      description : String? = nil,
+      schema : Schema = Schema.string,
+      required : Bool = false,
+      deprecated : Bool = false do
+      def to_json(json : JSON::Builder) : Nil
+        json.object do
+          if desc = @description
+            json.field("description", desc)
+          end
+          json.field("required", true) if @required
+          json.field("deprecated", true) if @deprecated
+          json.field("schema") { @schema.to_json(json) }
+        end
+      end
+    end
+
     # OpenAPI `Response` object.
     record ResponseSpec,
       status : Int32,
       description : String,
       schema : Schema? = nil,
-      media_type : String = JSONAPI::MEDIA_TYPE do
+      media_type : String = JSONAPI::MEDIA_TYPE,
+      headers : Hash(String, HeaderSpec) = {} of String => HeaderSpec do
       def to_json(json : JSON::Builder) : Nil
         json.object do
           json.field("description", @description)
+          unless @headers.empty?
+            json.field("headers") do
+              json.object do
+                @headers.each do |name, header|
+                  json.field(name) { header.to_json(json) }
+                end
+              end
+            end
+          end
           if s = @schema
             json.field("content") do
               json.object do

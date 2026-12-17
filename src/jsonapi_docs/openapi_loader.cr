@@ -235,13 +235,38 @@ module JSONAPI
           resp = resolve_reusable(raw_resp, reusable_responses)
           description = presence(resp["description"]?.try(&.as_s?)) || "Response"
           media_type, schema = extract_response_schema(resp)
+          headers = parse_response_headers(resp["headers"]?)
           ResponseSpec.new(
             status: status,
             description: description,
             schema: schema,
             media_type: media_type,
+            headers: headers,
           )
         end
+      end
+
+      private def self.parse_response_headers(node : JSON::Any?) : Hash(String, HeaderSpec)
+        headers = {} of String => HeaderSpec
+        hash = node.try(&.as_h?)
+        return headers unless hash
+
+        hash.each do |name, raw_hdr|
+          hdr_schema = if schema_node = raw_hdr["schema"]?
+                         parse_schema(schema_node)
+                       elsif raw_hdr["type"]?
+                         parse_schema(raw_hdr)
+                       else
+                         Schema.string
+                       end
+          headers[name] = HeaderSpec.new(
+            description: presence(raw_hdr["description"]?.try(&.as_s?)),
+            schema: hdr_schema,
+            required: raw_hdr["required"]?.try(&.as_bool?) == true,
+            deprecated: raw_hdr["deprecated"]?.try(&.as_bool?) == true,
+          )
+        end
+        headers
       end
 
       private def self.resolve_reusable(node : JSON::Any, map : Hash(String, JSON::Any)) : JSON::Any

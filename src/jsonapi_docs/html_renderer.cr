@@ -780,16 +780,44 @@ module JSONAPI
 
         io << "<div class=\"sublabel\">Responses</div>\n"
         responses.each do |resp|
-          if schema = resp.schema
+          if resp.schema || !resp.headers.empty?
             io << "<details><summary><span class=\"status-tag\">" << resp.status << "</span>"
             io << esc(resp.description) << "</summary>"
-            render_payload_details(io, schema, status: resp.status)
+            render_response_headers(io, resp.headers) unless resp.headers.empty?
+            if schema = resp.schema
+              render_payload_details(io, schema, status: resp.status)
+            end
             io << "</details>\n"
           else
             io << "<div style=\"padding:6px 0\"><span class=\"status-tag\">" << resp.status << "</span>"
             io << esc(resp.description) << "</div>\n"
           end
         end
+      end
+
+      private def render_response_headers(io : String::Builder, headers : Hash(String, HeaderSpec)) : Nil
+        return if headers.empty?
+
+        descriptions = headers.values.map { |hdr| hdr.description.try { |desc| render_inline_code(desc) } || "" }
+        show_desc = descriptions.any? { |text| !text.empty? }
+
+        io << "<div class=\"sublabel\">Headers</div>\n"
+        io << "<table>\n<thead><tr><th>Header</th><th>Type</th>"
+        io << "<th>Description</th>" if show_desc
+        io << "</tr></thead>\n<tbody>\n"
+
+        headers.each_with_index do |(name, hdr), idx|
+          io << "<tr><td><code>" << esc(name) << "</code>"
+          io << " <span class=\"req-flag\">*</span>" if hdr.required
+          io << " <span class=\"deprecated-tag\">Deprecated</span>" if hdr.deprecated
+          io << "</td><td><code>" << esc(hdr.schema.type_label) << "</code></td>"
+          if show_desc
+            cell = descriptions[idx]
+            io << "<td>" << (cell.empty? ? "<span class=\"meta-note\">&mdash;</span>" : cell) << "</td>"
+          end
+          io << "</tr>\n"
+        end
+        io << "</tbody>\n</table>\n"
       end
 
       private def render_payload_details(io : String::Builder, schema : Schema, status : Int32?) : Nil

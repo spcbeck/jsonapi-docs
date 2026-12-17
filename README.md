@@ -30,7 +30,7 @@ dependencies:
     version: ~> 0.3.0
   jsonapi_docs:
     github: spcbeck/jsonapi-docs
-    version: ~> 0.1.0
+    version: ~> 0.3.0
 ```
 
 Run `shards install`, then `require "jsonapi_docs"`.

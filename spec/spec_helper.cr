@@ -40,6 +40,49 @@ module Fixtures
     getter computed_slug : String?
   end
 
+  struct AnnotatedCalcInput
+    include JSON::Serializable
+
+    @[JSONAPI::Docs::Field(
+      description: "ZIP code for location lookup",
+      example: "94107",
+      pattern: "^[0-9]{5}$",
+      min_length: 5,
+      max_length: 5,
+    )]
+    getter zip_code : String?
+
+    @[JSONAPI::Docs::Field(
+      description: "Monthly kWh usage",
+      example: 500,
+      default: 0,
+      minimum: 0,
+      maximum: 100000,
+      deprecated: false,
+      read_only: false,
+      write_only: true,
+      format: "double",
+    )]
+    getter monthly_kwh : Float64?
+
+    @[JSONAPI::Docs::Field(
+      description: "Billing tier",
+      enum: ["residential", "commercial"],
+      deprecated: true,
+    )]
+    getter tier : String? = nil
+  end
+
+  struct TypedResponseMeta
+    include JSON::Serializable
+
+    @[JSONAPI::Docs::Field(description: "Resolved postal location", example: "San Francisco, CA")]
+    getter resolved_location : String
+
+    @[JSONAPI::Docs::Field(description: "Warning messages emitted during calculation")]
+    getter warnings : Array(String) = [] of String
+  end
+
   class TagResource
     include JSONAPI::Resource
 

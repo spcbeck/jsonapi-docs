@@ -66,4 +66,43 @@ describe JSONAPI::Docs::TypeSchema do
     required = input["required"].as_a.map(&.as_s)
     required.should eq(["title", "body"])
   end
+
+  it "reads JSONAPI::Docs::Field annotations on JSON::Serializable structs including falsy values" do
+    schema = schema_json(JSONAPI::Docs::TypeSchema.for_input(Fixtures::AnnotatedCalcInput))
+    props = schema["properties"].as_h
+
+    zip = props["zip_code"]
+    zip["description"].should eq("ZIP code for location lookup")
+    zip["example"].should eq("94107")
+    zip["pattern"].should eq("^[0-9]{5}$")
+    zip["minLength"].should eq(5)
+    zip["maxLength"].should eq(5)
+
+    kwh = props["monthly_kwh"]
+    kwh["description"].should eq("Monthly kWh usage")
+    kwh["example"].should eq(500)
+    kwh["default"].should eq(0)
+    kwh["minimum"].should eq(0)
+    kwh["maximum"].should eq(100000)
+    kwh["deprecated"].should be_false
+    kwh["readOnly"].should be_false
+    kwh["writeOnly"].should be_true
+    kwh["format"].should eq("double")
+
+    tier = props["tier"]
+    tier["enum"].as_a.map(&.as_s).should eq(["residential", "commercial"])
+    tier["deprecated"].should be_true
+  end
+
+  it "supports customizing input schemas via InputSchemaBuilder block" do
+    customized = JSONAPI::Docs::TypeSchema.for_input(Fixtures::AnnotatedCalcInput) do |input|
+      input.field(:zip_code, description: "Overridden ZIP", required: true)
+      input.attribute(:tier, example: "residential", required: false)
+    end
+
+    json = schema_json(customized)
+    json["properties"]["zip_code"]["description"].should eq("Overridden ZIP")
+    json["properties"]["tier"]["example"].should eq("residential")
+    json["required"].as_a.map(&.as_s).should eq(["zip_code"])
+  end
 end

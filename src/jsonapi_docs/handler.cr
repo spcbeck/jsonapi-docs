@@ -19,6 +19,7 @@ module JSONAPI
       @spec_bytes : Bytes
       @spec_etag : String
       @cached_html_bytes : Bytes?
+      @cached_html_etag : String?
       @document : Document
       @cache_control : String
       @csp_nonce : (String | Proc(HTTP::Server::Context, String?))?
@@ -37,7 +38,9 @@ module JSONAPI
 
         if !@docs_path.nil? && !@csp_nonce.is_a?(Proc)
           static_nonce = @csp_nonce.as?(String)
-          @cached_html_bytes = @document.to_html(spec_url: @spec_path, csp_nonce: static_nonce).to_slice
+          html_bytes = @document.to_html(spec_url: @spec_path, csp_nonce: static_nonce).to_slice
+          @cached_html_bytes = html_bytes
+          @cached_html_etag = %("#{Digest::SHA256.hexdigest(html_bytes)[0, 16]}")
         end
       end
 
@@ -63,7 +66,7 @@ module JSONAPI
         headers["ETag"] = @spec_etag
         headers["Cache-Control"] = @cache_control
 
-        if etag_matches?(context.request.headers["If-None-Match"]?)
+        if etag_matches?(context.request.headers["If-None-Match"]?, @spec_etag)
           context.response.status = HTTP::Status::NOT_MODIFIED
           return
         end
@@ -72,8 +75,20 @@ module JSONAPI
       end
 
       private def serve_html(context : HTTP::Server::Context, head_only : Bool) : Nil
-        bytes = @cached_html_bytes || render_dynamic_html(context)
-        context.response.headers["Cache-Control"] = @cache_control
+        headers = context.response.headers
+        headers["Cache-Control"] = @cache_control
+
+        if (bytes = @cached_html_bytes) && (etag = @cached_html_etag)
+          headers["ETag"] = etag
+          if etag_matches?(context.request.headers["If-None-Match"]?, etag)
+            context.response.status = HTTP::Status::NOT_MODIFIED
+            return
+          end
+          write_payload(context, "text/html; charset=utf-8", bytes, head_only)
+          return
+        end
+
+        bytes = render_dynamic_html(context)
         write_payload(context, "text/html; charset=utf-8", bytes, head_only)
       end
 
@@ -100,13 +115,13 @@ module JSONAPI
         response.write(bytes) unless head_only
       end
 
-      private def etag_matches?(if_none_match : String?) : Bool
+      private def etag_matches?(if_none_match : String?, expected_etag : String) : Bool
         return false unless if_none_match
         return true if if_none_match.strip == "*"
 
         if_none_match.split(',').any? do |candidate|
           trimmed = candidate.strip
-          trimmed == @spec_etag || trimmed == "W/#{@spec_etag}"
+          trimmed == expected_etag || trimmed == "W/#{expected_etag}"
         end
       end
     end

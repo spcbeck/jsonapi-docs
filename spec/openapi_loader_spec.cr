@@ -243,4 +243,34 @@ describe JSONAPI::Docs::OpenAPILoader do
     op.responses.first.status.should eq(404)
     op.responses.first.description.should eq("Missing resource")
   end
+
+  it "round-trips response headers through OpenAPILoader" do
+    original = JSONAPI::Docs.build(title: "Headers API", version: "1.0.0") do |api|
+      api.resource(Fixtures::AuthorResource)
+      api.get(
+        "/authors",
+        collection: Fixtures::AuthorResource,
+        errors: [429],
+        response_headers: {"X-RateLimit-Limit" => "Requests allowed per minute"},
+        headers_by_status: {
+          429 => {
+            "Retry-After" => JSONAPI::Docs::HeaderSpec.new(
+              description: "Seconds to wait",
+              schema: JSONAPI::Docs::Schema.integer(minimum: 1_i64),
+              required: true,
+            ),
+          },
+        },
+      )
+    end
+
+    loaded = JSONAPI::Docs::Document.from_openapi_json(original.to_openapi_json)
+    op = loaded.operations.first
+    resp_200 = op.responses.find! { |resp| resp.status == 200 }
+    resp_200.headers["X-RateLimit-Limit"].description.should eq("Requests allowed per minute")
+
+    resp_429 = op.responses.find! { |resp| resp.status == 429 }
+    resp_429.headers["Retry-After"].required.should be_true
+    resp_429.headers["Retry-After"].schema.type.should eq("integer")
+  end
 end

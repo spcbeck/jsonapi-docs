@@ -23,12 +23,19 @@ module JSONAPI
         401 => "Unauthorized",
         403 => "Forbidden",
         404 => "Not Found",
+        405 => "Method Not Allowed",
         406 => "Not Acceptable — Accept header rejects application/vnd.api+json",
         409 => "Conflict",
+        410 => "Gone",
+        412 => "Precondition Failed",
         415 => "Unsupported Media Type — Content-Type must be application/vnd.api+json",
         422 => "Unprocessable Entity — validation failed",
         429 => "Too Many Requests",
         500 => "Internal Server Error",
+        501 => "Not Implemented",
+        502 => "Bad Gateway",
+        503 => "Service Unavailable",
+        504 => "Gateway Timeout",
       }
 
       getter title : String
@@ -42,6 +49,7 @@ module JSONAPI
       getter operations : Array(OperationSpec)
       getter security_schemes : Hash(String, SecurityScheme)
       getter custom_schemas : Hash(String, Schema)
+      getter input_schemas : Hash(String, Schema)
       property? include_base_schemas : Bool
       property? include_default_resource_envelopes : Bool
       property compliance : ComplianceInfo?
@@ -60,6 +68,7 @@ module JSONAPI
         @operations = [] of OperationSpec
         @security_schemes = {} of String => SecurityScheme
         @custom_schemas = {} of String => Schema
+        @input_schemas = {} of String => Schema
         @include_base_schemas = true
         @include_default_resource_envelopes = true
         @compliance = nil
@@ -103,6 +112,19 @@ module JSONAPI
         self
       end
 
+      # Registers and customizes a `JSON::Serializable` input struct schema via DSL.
+      def input(klass : T.class, & : InputSchemaBuilder ->) : Schema forall T
+        schema = @input_schemas[T.name]? || TypeSchema.for_input(T)
+        yield InputSchemaBuilder.new(schema)
+        @input_schemas[T.name] = schema
+        schema
+      end
+
+      # Registers a `JSON::Serializable` input struct schema without customization.
+      def input(klass : T.class) : Schema forall T
+        @input_schemas[T.name]? || (@input_schemas[T.name] = TypeSchema.for_input(T))
+      end
+
       # Registers and introspects a `JSONAPI::Resource` class (with optional customization block).
       def resource(
         klass : T.class,
@@ -139,7 +161,10 @@ module JSONAPI
           linkage : L.class = Nil,
           many : Bool = false,
           meta_only : Schema? = nil,
-          request_attributes : A.class = Nil,
+          response_meta = Nil,
+          require_meta : Bool = false,
+          request_attributes = Nil,
+          require_attributes : Bool? = nil,
           request_resource : RR.class = Nil,
           request_type : String? = nil,
           request_relationships : (Hash(String, RelationshipSpec) | NamedTuple)? = nil,
@@ -147,20 +172,34 @@ module JSONAPI
           query : QueryPolicy? = nil,
           includes : Enumerable(String)? = nil,
           sorts : Enumerable(String)? = nil,
-          filters : (Enumerable(String) | Hash(String, String) | Enumerable(FilterSpec))? = nil,
-          fields : Hash(String, Array(String))? = nil,
+          filters : FilterInput? = nil,
+          fields = nil,
           pagination : PaginationStyle = PaginationStyle::None,
+          default_page_size : Int32? = nil,
+          max_page_size : Int32? = nil,
           parameters : Enumerable(ParameterSpec) = [] of ParameterSpec,
           status : Int32? = nil,
           errors : Enumerable(Int32) = [] of Int32,
+          response_headers = nil,
+          headers_by_status = nil,
           security : Enumerable(String) = [] of String,
           deprecated : Bool = false,
-        ) : OperationSpec forall R, C, L, A, RR
-          effective_query = build_effective_query(query, includes, sorts, filters, fields, pagination)
+        ) : OperationSpec forall R, C, L, RR
+          effective_query = build_effective_query(
+            query,
+            includes,
+            sorts,
+            filters,
+            fields,
+            pagination,
+            default_page_size,
+            max_page_size,
+          )
           all_params = combine_parameters(effective_query, parameters)
           request_body = build_request_body(
             {{ http_method }},
             request_attributes: request_attributes,
+            require_attributes: require_attributes,
             request_resource: request_resource,
             request_type: request_type,
             request_relationships: request_relationships,
@@ -176,8 +215,12 @@ module JSONAPI
             linkage: linkage,
             many: many,
             meta_only: meta_only,
+            response_meta: resolve_meta_schema(response_meta),
+            require_meta: require_meta,
             query: effective_query,
             errors: errors,
+            response_headers: normalize_header_map(response_headers),
+            headers_by_status: normalize_status_headers(headers_by_status),
           )
 
           op = OperationSpec.new(
@@ -297,21 +340,37 @@ module JSONAPI
         query : QueryPolicy?,
         includes : Enumerable(String)?,
         sorts : Enumerable(String)?,
-        filters : (Enumerable(String) | Hash(String, String) | Enumerable(FilterSpec))?,
-        fields : Hash(String, Array(String))?,
+        filters : FilterInput?,
+        fields,
         pagination : PaginationStyle,
+        default_page_size : Int32?,
+        max_page_size : Int32?,
       ) : QueryPolicy?
         return query if query
-        has_inline = includes || sorts || filters || fields || pagination != PaginationStyle::None
-        return unless has_inline
+        return unless inline_query?(includes, sorts, filters, fields, pagination, default_page_size, max_page_size)
 
         QueryPolicy.new(
           includes: includes || [] of String,
           sorts: sorts || [] of String,
           filters: filters || [] of FilterSpec,
-          fields: fields || {} of String => Array(String),
+          fields: fields ? QueryPolicy.normalize_fields(fields) : ({} of String => Array(String)),
           pagination: pagination,
+          default_page_size: default_page_size,
+          max_page_size: max_page_size,
         )
+      end
+
+      private def inline_query?(
+        includes : Enumerable(String)?,
+        sorts : Enumerable(String)?,
+        filters : FilterInput?,
+        fields,
+        pagination : PaginationStyle,
+        default_page_size : Int32?,
+        max_page_size : Int32?,
+      ) : Bool
+        !(includes.nil? && sorts.nil? && filters.nil? && fields.nil? &&
+          pagination == PaginationStyle::None && default_page_size.nil? && max_page_size.nil?)
       end
 
       private def combine_parameters(
@@ -324,16 +383,73 @@ module JSONAPI
         combined
       end
 
+      private def resolve_request_attributes_schema(value : Nil) : Schema?
+        nil
+      end
+
+      private def resolve_request_attributes_schema(value : Schema) : Schema?
+        value
+      end
+
+      private def resolve_request_attributes_schema(value : A.class) : Schema? forall A
+        {% if A == Nil %}
+          nil
+        {% else %}
+          @input_schemas[A.name]? || TypeSchema.for_input(A)
+        {% end %}
+      end
+
+      private def resolve_meta_schema(value : Nil) : Schema?
+        nil
+      end
+
+      private def resolve_meta_schema(value : Schema) : Schema?
+        value
+      end
+
+      private def resolve_meta_schema(value : M.class) : Schema? forall M
+        {% if M == Nil %}
+          nil
+        {% else %}
+          TypeSchema.for(M)
+        {% end %}
+      end
+
+      private def normalize_header_map(raw : Nil) : Hash(String, HeaderSpec)
+        {} of String => HeaderSpec
+      end
+
+      private def normalize_header_map(raw : Hash) : Hash(String, HeaderSpec)
+        result = {} of String => HeaderSpec
+        raw.each do |name, value|
+          result[name.to_s] = value.is_a?(HeaderSpec) ? value : HeaderSpec.new(description: value.to_s)
+        end
+        result
+      end
+
+      private def normalize_status_headers(raw : Nil) : Hash(Int32, Hash(String, HeaderSpec))
+        {} of Int32 => Hash(String, HeaderSpec)
+      end
+
+      private def normalize_status_headers(raw : Hash) : Hash(Int32, Hash(String, HeaderSpec))
+        result = {} of Int32 => Hash(String, HeaderSpec)
+        raw.each do |code, headers|
+          result[code.to_i32] = normalize_header_map(headers)
+        end
+        result
+      end
+
       private def build_request_body(
         method : String,
-        request_attributes : A.class,
+        request_attributes,
+        require_attributes : Bool?,
         request_resource : RR.class,
         request_type : String?,
         request_relationships : (Hash(String, RelationshipSpec) | NamedTuple)?,
         linkage : L.class,
         many : Bool,
         require_id : Bool?,
-      ) : RequestBodySpec? forall A, RR, L
+      ) : RequestBodySpec? forall RR, L
         if (method == "post" || method == "patch" || method == "put" || method == "delete") && linkage != Nil
           target_spec = ensure_resource(linkage)
           return RequestBodySpec.new(
@@ -342,14 +458,16 @@ module JSONAPI
           )
         end
 
-        return if request_attributes == Nil && request_resource == Nil && request_type.nil?
+        attrs_schema = resolve_request_attributes_schema(request_attributes)
+        return if attrs_schema.nil? && request_resource == Nil && request_type.nil?
 
         resolved_type = resolve_request_type(request_resource, request_type)
         needs_id = require_id.nil? ? (method == "patch" || method == "put") : require_id
         data_schema = build_request_data_schema(
           resolved_type: resolved_type,
           require_id: needs_id,
-          request_attributes: request_attributes,
+          attrs_schema: attrs_schema,
+          require_attributes: require_attributes,
           request_resource: request_resource,
           request_relationships: request_relationships,
         )
@@ -373,10 +491,11 @@ module JSONAPI
       private def build_request_data_schema(
         resolved_type : String,
         require_id : Bool,
-        request_attributes : A.class,
+        attrs_schema : Schema?,
+        require_attributes : Bool?,
         request_resource : RR.class,
         request_relationships : (Hash(String, RelationshipSpec) | NamedTuple)?,
-      ) : Schema forall A, RR
+      ) : Schema forall RR
         props = {"type" => Schema.const_string(resolved_type)}
         required = ["type"]
 
@@ -385,9 +504,10 @@ module JSONAPI
           required << "id"
         end
 
-        if request_attributes != Nil
-          props["attributes"] = TypeSchema.for_input(request_attributes)
-          required << "attributes" if props["attributes"].required.try(&.empty?) == false
+        if attrs_schema
+          props["attributes"] = attrs_schema
+          attrs_required = require_attributes.nil? ? (attrs_schema.required.try(&.empty?) == false) : require_attributes
+          required << "attributes" if attrs_required
         end
 
         rels_schema = build_request_relationships_schema(request_resource, request_relationships)
@@ -436,17 +556,35 @@ module JSONAPI
         linkage : L.class,
         many : Bool,
         meta_only : Schema?,
+        response_meta : Schema?,
+        require_meta : Bool,
         query : QueryPolicy?,
         errors : Enumerable(Int32),
+        response_headers : Hash(String, HeaderSpec),
+        headers_by_status : Hash(Int32, Hash(String, HeaderSpec)),
       ) : Array(ResponseSpec) forall R, C, L
         responses = [] of ResponseSpec
         success_status = status || default_success_status(method, resource, collection, linkage, meta_only)
-        success_schema = build_success_schema(resource, collection, linkage, many, meta_only, query)
+        success_schema = build_success_schema(
+          resource,
+          collection,
+          linkage,
+          many,
+          meta_only,
+          response_meta,
+          require_meta,
+          query,
+        )
+        success_headers = response_headers.dup
+        if extra = headers_by_status[success_status]?
+          success_headers.merge!(extra)
+        end
 
         responses << ResponseSpec.new(
           status: success_status,
           description: HTTP_STATUS_DESCRIPTIONS[success_status]? || "Success",
           schema: success_status == 204 ? nil : success_schema,
+          headers: success_headers,
         )
 
         errors.each do |code|
@@ -455,6 +593,7 @@ module JSONAPI
             status: code,
             description: HTTP_STATUS_DESCRIPTIONS[code]? || "Error response",
             schema: Schema.component_ref("ErrorDocument"),
+            headers: headers_by_status[code]? || ({} of String => HeaderSpec),
           )
         end
 
@@ -481,17 +620,19 @@ module JSONAPI
         linkage : L.class,
         many : Bool,
         meta_only : Schema?,
+        response_meta : Schema?,
+        require_meta : Bool,
         query : QueryPolicy?,
       ) : Schema? forall R, C, L
         if collection != Nil
           spec = ensure_resource(collection)
-          return build_collection_document_schema(spec, query)
+          return build_collection_document_schema(spec, query, response_meta, require_meta)
         elsif resource != Nil
           spec = ensure_resource(resource)
-          return build_single_document_schema(spec, query)
+          return build_single_document_schema(spec, query, response_meta, require_meta)
         elsif linkage != Nil
           spec = ensure_resource(linkage)
-          return build_linkage_document_schema(spec, many: many)
+          return build_linkage_document_schema(spec, many: many, response_meta: response_meta, require_meta: require_meta)
         elsif meta_only
           return Schema.object(
             properties: {
@@ -505,26 +646,42 @@ module JSONAPI
         nil
       end
 
-      private def build_single_document_schema(spec : ResourceSpec, query : QueryPolicy?) : Schema
+      private def build_single_document_schema(
+        spec : ResourceSpec,
+        query : QueryPolicy?,
+        response_meta : Schema? = nil,
+        require_meta : Bool = false,
+      ) : Schema
         included = build_included_schema(spec, query)
-        return Schema.component_ref("#{spec.schema_prefix}Document") unless included
+        if included.nil? && response_meta.nil? && !require_meta
+          return Schema.component_ref("#{spec.schema_prefix}Document")
+        end
 
-        Schema.object(
-          properties: {
-            "jsonapi"  => Schema.component_ref("JsonApiObject"),
-            "data"     => Schema.component_ref("#{spec.schema_prefix}Resource").nullable,
-            "included" => included,
-            "links"    => Schema.component_ref("Links"),
-            "meta"     => Schema.object(additional_properties: true),
-          },
-          required: ["data"],
-        )
+        props = {
+          "jsonapi" => Schema.component_ref("JsonApiObject"),
+          "data"    => Schema.component_ref("#{spec.schema_prefix}Resource").nullable,
+        }
+        props["included"] = included if included
+        props["links"] = Schema.component_ref("Links")
+        props["meta"] = response_meta || Schema.object(additional_properties: true)
+
+        required = ["data"]
+        required << "meta" if require_meta
+
+        Schema.object(properties: props, required: required)
       end
 
-      private def build_collection_document_schema(spec : ResourceSpec, query : QueryPolicy?) : Schema
+      private def build_collection_document_schema(
+        spec : ResourceSpec,
+        query : QueryPolicy?,
+        response_meta : Schema? = nil,
+        require_meta : Bool = false,
+      ) : Schema
         included = build_included_schema(spec, query)
         paginated = query.try(&.paginated?) || false
-        return Schema.component_ref("#{spec.schema_prefix}CollectionDocument") if included.nil? && !paginated
+        if included.nil? && !paginated && response_meta.nil? && !require_meta
+          return Schema.component_ref("#{spec.schema_prefix}CollectionDocument")
+        end
 
         props = {
           "jsonapi" => Schema.component_ref("JsonApiObject"),
@@ -532,12 +689,20 @@ module JSONAPI
         }
         props["included"] = included if included
         props["links"] = Schema.component_ref(paginated ? "PaginationLinks" : "Links")
-        props["meta"] = Schema.object(additional_properties: true)
+        props["meta"] = response_meta || Schema.object(additional_properties: true)
 
-        Schema.object(properties: props, required: ["data"])
+        required = ["data"]
+        required << "meta" if require_meta
+
+        Schema.object(properties: props, required: required)
       end
 
-      private def build_linkage_document_schema(spec : ResourceSpec, many : Bool) : Schema
+      private def build_linkage_document_schema(
+        spec : ResourceSpec,
+        many : Bool,
+        response_meta : Schema? = nil,
+        require_meta : Bool = false,
+      ) : Schema
         identifier = Schema.object(
           properties: {
             "type" => Schema.const_string(spec.type_name),
@@ -546,14 +711,17 @@ module JSONAPI
           required: ["type", "id"],
         )
         data_schema = many ? Schema.array(items: identifier) : identifier.nullable
+        required = ["data"]
+        required << "meta" if require_meta
+
         Schema.object(
           properties: {
             "jsonapi" => Schema.component_ref("JsonApiObject"),
             "data"    => data_schema,
             "links"   => Schema.component_ref("Links"),
-            "meta"    => Schema.object(additional_properties: true),
+            "meta"    => response_meta || Schema.object(additional_properties: true),
           },
-          required: ["data"],
+          required: required,
         )
       end
 

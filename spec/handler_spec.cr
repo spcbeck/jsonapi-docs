@@ -114,4 +114,46 @@ describe JSONAPI::Docs::Handler do
     ok_resp.close
     ok_resp.status.should eq(HTTP::Status::OK)
   end
+
+  it "serves static cached HTML docs with ETag and 304 Not Modified, skipping static ETag for dynamic CSP nonce" do
+    static_handler = JSONAPI::Docs::Handler.new(doc, spec_path: "/api/openapi.json", docs_path: "/api/docs")
+
+    io = IO::Memory.new
+    req = HTTP::Request.new("GET", "/api/docs")
+    resp = HTTP::Server::Response.new(io)
+    static_handler.call(HTTP::Server::Context.new(req, resp))
+    resp.close
+
+    resp.status.should eq(HTTP::Status::OK)
+    etag = resp.headers["ETag"]
+    etag.should_not be_empty
+
+    io_304 = IO::Memory.new
+    req_304 = HTTP::Request.new("GET", "/api/docs", headers: HTTP::Headers{"If-None-Match" => "W/#{etag}"})
+    resp_304 = HTTP::Server::Response.new(io_304)
+    static_handler.call(HTTP::Server::Context.new(req_304, resp_304))
+    resp_304.close
+    resp_304.status.should eq(HTTP::Status::NOT_MODIFIED)
+
+    head_304_io = IO::Memory.new
+    head_304_req = HTTP::Request.new("HEAD", "/api/docs", headers: HTTP::Headers{"If-None-Match" => etag})
+    head_304_resp = HTTP::Server::Response.new(head_304_io)
+    static_handler.call(HTTP::Server::Context.new(head_304_req, head_304_resp))
+    head_304_resp.close
+    head_304_resp.status.should eq(HTTP::Status::NOT_MODIFIED)
+
+    dynamic_handler = JSONAPI::Docs::Handler.new(
+      doc,
+      spec_path: "/api/openapi.json",
+      docs_path: "/api/docs",
+      csp_nonce: ->(_ctx : HTTP::Server::Context) : String? { "dyn-1" },
+    )
+    dyn_io = IO::Memory.new
+    dyn_req = HTTP::Request.new("GET", "/api/docs")
+    dyn_resp = HTTP::Server::Response.new(dyn_io)
+    dynamic_handler.call(HTTP::Server::Context.new(dyn_req, dyn_resp))
+    dyn_resp.close
+    dyn_resp.status.should eq(HTTP::Status::OK)
+    dyn_resp.headers["ETag"]?.should be_nil
+  end
 end

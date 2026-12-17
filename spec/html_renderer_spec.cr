@@ -147,4 +147,31 @@ describe JSONAPI::Docs::HTMLRenderer do
     html.should contain(%(<footer class="page-footer"><p>Unofficial docs for <code>Footer API</code> &amp; friends.</p></footer>))
     html.index!("page-footer\"").should be > html.index!("<main")
   end
+
+  it "renders response headers table inside response details" do
+    doc = JSONAPI::Docs.build(title: "Headers HTML", version: "1.0.0") do |api|
+      api.resource(Fixtures::AuthorResource)
+      api.get(
+        "/authors",
+        collection: Fixtures::AuthorResource,
+        errors: [429],
+        response_headers: {"X-RateLimit-Remaining" => "Remaining `quota`"},
+        headers_by_status: {
+          429 => {
+            "Retry-After" => JSONAPI::Docs::HeaderSpec.new(
+              description: "Seconds to wait",
+              schema: JSONAPI::Docs::Schema.integer,
+              required: true,
+            ),
+          },
+        },
+      )
+    end
+
+    html = doc.to_html
+    html.should contain("X-RateLimit-Remaining")
+    html.should contain("Remaining <code>quota</code>")
+    html.should contain("Retry-After")
+    html.should contain("Seconds to wait")
+  end
 end

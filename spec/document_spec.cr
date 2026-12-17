@@ -153,4 +153,98 @@ describe JSONAPI::Docs::Document do
       FileUtils.rm_rf(tmp_dir)
     end
   end
+
+  it "supports input DSL, require_attributes, typed response_meta, response headers, and 501+ status descriptions" do
+    custom_input_schema = JSONAPI::Docs::TypeSchema.for_input(Fixtures::AnnotatedCalcInput) do |input|
+      input.field(:zip_code, example: "94612")
+    end
+
+    doc = JSONAPI::Docs.build(title: "Extended API", version: "1.0.0") do |api|
+      api.resource(Fixtures::ArticleResource)
+      api.input(Fixtures::AnnotatedCalcInput) do |input|
+        input.field(:monthly_kwh, description: "Custom kWh description")
+      end
+
+      api.post("/calculations",
+        summary: "Run calculation",
+        request_type: "calculations",
+        request_attributes: Fixtures::AnnotatedCalcInput,
+        require_attributes: true,
+        resource: Fixtures::ArticleResource,
+        response_meta: Fixtures::TypedResponseMeta,
+        require_meta: true,
+        errors: [429, 501, 503],
+        response_headers: {
+          "X-RateLimit-Limit" => "Maximum requests per window",
+        },
+        headers_by_status: {
+          201 => {
+            "X-Calculation-Id" => JSONAPI::Docs::HeaderSpec.new(
+              description: "Server-assigned calculation identifier",
+              required: true,
+            ),
+          },
+          429 => {
+            "Retry-After" => JSONAPI::Docs::HeaderSpec.new(
+              description: "Seconds before retrying",
+              schema: JSONAPI::Docs::Schema.integer(minimum: 1_i64),
+            ),
+          },
+        },
+      )
+
+      api.get("/articles",
+        collection: Fixtures::ArticleResource,
+        fields: Fixtures::ArticleResource,
+        filters: {
+          "status" => JSONAPI::Docs::FilterSpec.new(
+            description: "Publication state",
+            example: "published",
+          ),
+          "q" => "Search text",
+        },
+        response_meta: JSONAPI::Docs::Schema.object(
+          properties: {"total" => JSONAPI::Docs::Schema.integer},
+          required: ["total"],
+        ),
+      )
+
+      api.post("/inline-schema",
+        request_type: "calculations",
+        request_attributes: custom_input_schema,
+        require_attributes: true,
+        resource: Fixtures::ArticleResource,
+      )
+    end
+
+    parsed = JSON.parse(doc.to_openapi_json)
+
+    calc_op = parsed["paths"]["/calculations"]["post"]
+    calc_data = calc_op["requestBody"]["content"]["application/vnd.api+json"]["schema"]["properties"]["data"]
+    calc_data["required"].as_a.map(&.as_s).should eq(["type", "attributes"])
+    calc_data["properties"]["attributes"]["properties"]["monthly_kwh"]["description"].should eq("Custom kWh description")
+
+    resp_201 = calc_op["responses"]["201"]
+    resp_201["headers"]["X-RateLimit-Limit"]["description"].should eq("Maximum requests per window")
+    resp_201["headers"]["X-Calculation-Id"]["required"].should be_true
+    resp_201_schema = resp_201["content"]["application/vnd.api+json"]["schema"]
+    resp_201_schema["required"].as_a.map(&.as_s).should eq(["data", "meta"])
+    resp_201_schema["properties"]["meta"]["properties"]["resolved_location"]["example"].should eq("San Francisco, CA")
+
+    calc_op["responses"]["429"]["headers"]["Retry-After"]["schema"]["type"].should eq("integer")
+    calc_op["responses"]["501"]["description"].should eq("Not Implemented")
+    calc_op["responses"]["503"]["description"].should eq("Service Unavailable")
+
+    list_op = parsed["paths"]["/articles"]["get"]
+    param_names = list_op["parameters"].as_a.map(&.["name"].as_s)
+    param_names.should contain("fields[articles]")
+    param_names.should contain("filter[status]")
+    param_names.should contain("filter[q]")
+    list_schema = list_op["responses"]["200"]["content"]["application/vnd.api+json"]["schema"]
+    list_schema["properties"]["meta"]["properties"]["total"]["type"].should eq("integer")
+
+    inline_op = parsed["paths"]["/inline-schema"]["post"]
+    inline_attrs = inline_op["requestBody"]["content"]["application/vnd.api+json"]["schema"]["properties"]["data"]["properties"]["attributes"]
+    inline_attrs["properties"]["zip_code"]["example"].should eq("94612")
+  end
 end
